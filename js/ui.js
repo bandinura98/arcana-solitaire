@@ -411,7 +411,12 @@
   document.querySelectorAll('.langs button').forEach((b) => b.onclick = () => setLang(b.dataset.lang));
   $('#search').oninput = buildMenu;
   addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') { document.querySelectorAll('.sheet').forEach((s) => s.hidden = true); return; }
+    if (e.key === 'Escape') {
+      const open = [...document.querySelectorAll('.sheet')].filter((s) => !s.hidden);
+      if (open.length) open.forEach((s) => s.hidden = true);
+      else if (parent !== window) parent.postMessage('side-close', location.origin);
+      return;
+    }
     if (e.target.tagName === 'INPUT' || e.ctrlKey && e.key !== 'z' || e.metaKey || e.altKey) return;
     if ((e.key === 'z' || e.key === 'Z') || (e.ctrlKey && e.key === 'z')) $('#bUndo').click();
     if (e.key === 'h' || e.key === 'H') hint();
