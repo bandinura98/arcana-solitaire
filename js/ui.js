@@ -318,12 +318,11 @@
     clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), ms || 2200);
   }
 
-  /* ── hints: each press shows the next suggestion; every other playable card keeps a soft outline ── */
+  /* ── hints: each press shows one move; the next press shows the next option ── */
   let hintList = null, hintAt = -1, hintTimer = 0;
   function clearHint() {
     clearTimeout(hintTimer);
     board.querySelectorAll('.hint').forEach((e) => e.classList.remove('hint'));
-    board.querySelectorAll('.maybe').forEach((e) => e.classList.remove('maybe'));
     board.querySelectorAll('.ghost').forEach((e) => e.remove());
     $('#toast').classList.remove('on');
   }
@@ -344,7 +343,7 @@
     const dx = last[0] + drop[0] - p0[0], dy = last[1] + drop[1] - p0[1];
     cards.forEach((c, k) => {
       const g = els[c.id].cloneNode(true), p = from[src.cards.indexOf(c)];
-      g.className = els[c.id].className.replace(/\b(hint|maybe|flip|nope|sel)\b/g, '') + ' ghost';
+      g.className = els[c.id].className.replace(/\b(hint|flip|nope|sel)\b/g, '') + ' ghost';
       delete g.dataset.id;
       g.style.zIndex = String(4000 + k);
       board.appendChild(g);
@@ -360,7 +359,6 @@
     if (!list.length) return toast(t('noMoves'), 4500);
     hintAt = (hintAt + 1) % list.length;
     const h = list[hintAt];
-    list.forEach((o) => { if (o.from != null) E.moving(st, o.from, o.ci).forEach((c) => els[c.id].classList.add('maybe')); });
     if (h.stock != null) { const s = slots.find((x) => +x.dataset.pile === h.stock); const top = E.top(st.piles[h.stock]); (top ? els[top.id] : s).classList.add('hint'); }
     else if (h.redeal) $('#bRedeal').animate([{ transform: 'scale(1)' }, { transform: 'scale(1.15)' }, { transform: 'scale(1)' }], { duration: 500, iterations: 2 });
     else {
