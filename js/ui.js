@@ -23,9 +23,17 @@
   const T = {
     en: { new: 'New', restart: 'Restart', undo: 'Undo', hint: 'Hint', redeal: 'Redeal', rules: 'Rules', choose: 'Choose a game', search: 'Search',
       won: 'You won!', other: 'Another game', noMoves: 'No moves left. Try Undo or a new deal.', fillEmpty: 'Fill every empty pile before dealing.',
+      hintMore: 'press again for more',
+      place: { found: 'foundation', discard: 'discard', cell: 'free cell', empty: 'empty pile' },
+      why: { home: '', build: '', pair: 'adds up to 13', play: '', cell: '', space: '', free: 'frees a card', clear: 'empties a pile', reveal: 'uncovers a card',
+        stock: 'Turn or deal from the stock', recycle: 'Turn the waste over and go through it again', redeal: 'Use Redeal' },
       winLine: (t, m) => `${t} · ${m} moves`, played: (p, w, b) => `Played ${p} · Won ${w}` + (b ? ` · Best ${b}` : ''), games: 'games' },
     tr: { new: 'Yeni', restart: 'Baştan', undo: 'Geri al', hint: 'İpucu', redeal: 'Yeniden dağıt', rules: 'Kurallar', choose: 'Oyun seç', search: 'Ara',
       won: 'Kazandın!', other: 'Başka oyun', noMoves: 'Hamle kalmadı. Geri al ya da yeni dağıt.', fillEmpty: 'Dağıtmadan önce boş sütunları doldur.',
+      hintMore: 'diğerleri için tekrar bas',
+      place: { found: 'temel', discard: 'atılanlar', cell: 'boş hücre', empty: 'boş sütun' },
+      why: { home: '', build: '', pair: 'toplamı 13', play: '', cell: '', space: '', free: 'bir kartı serbest bırakır', clear: 'sütunu boşaltır', reveal: 'alttaki kartı açar',
+        stock: 'Desteden kart aç', recycle: 'Desteyi çevir, baştan dolaş', redeal: '“Yeniden dağıt”ı kullan' },
       winLine: (t, m) => `${t} · ${m} hamle`, played: (p, w, b) => `Oynanan ${p} · Kazanılan ${w}` + (b ? ` · En iyi ${b}` : ''), games: 'oyun' }
   };
   const store = {
@@ -72,7 +80,8 @@
     if (Tb && Tb.autoFill) out.push(tr ? 'Rezervin (soldaki 13 kart) üst kartı oynanabilir; boşalan sütunlar rezervden kendiliğinden dolar.' : 'The top card of the 13-card reserve is playable; empty piles refill from it automatically.');
     if (def.reserve && def.reserve.open) out.push(tr ? 'Üstteki 16 kartlık rezervin her kartı her an oynanabilir.' : 'Every card of the 16-card reserve is available at any time.');
     const cells = def.layout.cells ? def.layout.cells.length : 0;
-    if (cells) out.push(tr ? `${cells} boş hücrenin her biri bir kart tutar.` : `${cells} free cells hold one card each.`);
+    if (def.pocket) out.push(tr ? 'Deste bitince sağdaki boş hücreye bir kart bekletebilirsin.' : 'Once the stock is empty, the free cell can hold one card.');
+    else if (cells) out.push(tr ? `${cells} boş hücrenin her biri bir kart tutar.` : `${cells} free cells hold one card each.`);
     if (def.kingsBottom) out.push(tr ? 'Dağıtımda Papazlar sütunların en altına konur.' : 'Kings are moved to the bottom of their piles when dealt.');
     if (S && S.to === 'waste') {
       const r = S.redeals === Infinity ? (tr ? 'sınırsız tekrar' : 'unlimited redeals') : S.redeals ? (tr ? `${S.redeals} kez tekrar` : `${S.redeals} redeal${S.redeals > 1 ? 's' : ''}`) : (tr ? 'tekrar yok' : 'no redeal');
@@ -82,7 +91,7 @@
       `Clicking the stock deals one card onto ${S.targets ? 'the first ' + S.targets + ' piles' : 'every pile'}${S.noEmpty ? ' (only when no pile is empty)' : ''}.`);
     if (def.redeal) out.push(tr ? `${def.redeal.times === Infinity ? 'İstediğin kadar' : def.redeal.times + ' kez'} “Yeniden dağıt” ile masadaki kartlar ${def.redeal.shuffle ? 'karıştırılıp' : 'sırası bozulmadan'} ${def.redeal.per}’er ${def.redeal.per}’er yeniden dağıtılır.` :
       `Redeal ${def.redeal.times === Infinity ? 'as often as you like' : def.redeal.times + ' times'}: the tableau is gathered${def.redeal.shuffle ? ', shuffled' : ' in order'} and dealt again in ${def.redeal.per}s.`);
-    out.push(tr ? 'Kısayollar: tıkla = en iyi yere gönder · sürükle-bırak · Z geri al · H ipucu · N yeni oyun.' : 'Shortcuts: click = send to the best spot · drag and drop · Z undo · H hint · N new game.');
+    out.push(tr ? 'Kısayollar: tıkla = en iyi yere gönder · sürükle-bırak · Z geri al · H ipucu (tekrar bas: sıradaki) · N yeni oyun.' : 'Shortcuts: click = send to the best spot · drag and drop · Z undo · H hint (press again for the next one) · N new game.');
     return out;
   }
 
@@ -217,7 +226,7 @@
   function start(id, seed) {
     const def = G.byId[id] || G.byId.klondike;
     board.querySelectorAll('.card').forEach((e) => e.remove());
-    els = {}; sel = null; busy = false;
+    els = {}; sel = null; busy = true; clearHint(); hintList = null;
     st = E.newGame(def, seed);
     settings.game = def.id; store.set('sol-settings', settings);
     const s = stats[def.id] || (stats[def.id] = { p: 0, w: 0, b: 0 });
@@ -234,21 +243,31 @@
     void board.offsetWidth;
     cards.forEach((el, k) => { el.style.transition = ''; el.style.transitionDelay = Math.min(k * 9, 600) + 'ms'; el.style.transform = keep[k]; });
     const mine = st;
-    setTimeout(() => { cards.forEach((el) => { el.style.transitionDelay = ''; }); if (st === mine) settle(); }, 1100);
+    setTimeout(() => { cards.forEach((el) => { el.style.transitionDelay = ''; }); if (st === mine) { busy = false; settle(); } }, 1100);
     $('#win').hidden = true;
   }
 
+  /* after every change: draw, play the safe automatic moves, finish a won game, warn when stuck */
   function settle() {
+    const mine = st;
+    clearHint(); hintList = null;
     render();
     if (st.won) return celebrate();
     const a = E.autoMove(st);
-    if (a) { busy = true; setTimeout(() => { E.move(st, a.from, a.ci, a.to); settle(); }, 120); return; }
+    if (a) { busy = true; setTimeout(() => { if (st !== mine) return; E.move(st, a.from, a.ci, a.to, true); settle(); }, 120); return; }
     if (E.canFinish(st)) {
       busy = true;
-      const step = () => { const m = E.finishStep(st); if (!m) { busy = false; return settle(); } E.move(st, m.from, m.ci, m.to); render(); setTimeout(step, 70); };
-      return setTimeout(step, 150);
+      const step = () => {
+        if (st !== mine) return;
+        const m = E.finishStep(st);
+        if (!m || !E.move(st, m.from, m.ci, m.to, true)) { busy = false; return; }
+        if (st.won) { render(); return setTimeout(() => { if (st === mine) settle(); }, 250); }
+        render(); setTimeout(step, 70);
+      };
+      return void setTimeout(step, 150);
     }
     busy = false;
+    setTimeout(() => { if (st === mine && !busy && !hintList && E.stuck(st)) toast(t('noMoves'), 4500); }, 350);
   }
 
   function doMove(from, ci, to) {
@@ -294,23 +313,64 @@
     })();
   }
 
-  function toast(msg) {
+  function toast(msg, ms) {
     const el = $('#toast'); el.textContent = msg; el.classList.add('on');
-    clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2200);
+    clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), ms || 2200);
   }
 
+  /* ── hints: each press shows the next suggestion; every other playable card keeps a soft outline ── */
+  let hintList = null, hintAt = -1, hintTimer = 0;
+  function clearHint() {
+    clearTimeout(hintTimer);
+    board.querySelectorAll('.hint').forEach((e) => e.classList.remove('hint'));
+    board.querySelectorAll('.maybe').forEach((e) => e.classList.remove('maybe'));
+    board.querySelectorAll('.ghost').forEach((e) => e.remove());
+    $('#toast').classList.remove('on');
+  }
+  const cardName = (c) => RANK[c.rank] + SUIT[c.suit];
+  function hintText(h) {
+    const why = T[lang].why[h.why];
+    if (h.stock != null || h.redeal) return why;
+    const cards = E.moving(st, h.from, h.ci), d = st.piles[h.to], dt = E.top(d);
+    const what = cardName(cards[0]) + (cards.length > 1 ? ' +' + (cards.length - 1) : '');
+    const to = d.kind === 'found' ? T[lang].place[st.def.found && st.def.found.discard ? 'discard' : 'found'] : d.kind === 'cell' ? T[lang].place.cell : dt ? cardName(dt) : T[lang].place.empty;
+    return `${what} → ${to}` + (why ? ` · ${why}` : '');
+  }
+  function ghost(h) {
+    const src = st.piles[h.from], d = st.piles[h.to], from = positions(src), end = positions(d), [px, py] = pileXY(d);
+    const last = end[end.length - 1] || [px, py];
+    const drop = d.kind === 'tab' && d.cards.length ? (d.fan === 'right' ? [geo.cw * 0.3, 0] : [0, geo.ch * 0.27]) : [0, 0];
+    const cards = E.moving(st, h.from, h.ci), p0 = from[src.cards.indexOf(cards[0])];
+    const dx = last[0] + drop[0] - p0[0], dy = last[1] + drop[1] - p0[1];
+    cards.forEach((c, k) => {
+      const g = els[c.id].cloneNode(true), p = from[src.cards.indexOf(c)];
+      g.className = els[c.id].className.replace(/\b(hint|maybe|flip|nope|sel)\b/g, '') + ' ghost';
+      delete g.dataset.id;
+      g.style.zIndex = String(4000 + k);
+      board.appendChild(g);
+      g.animate([{ transform: `translate(${p[0]}px,${p[1]}px)`, opacity: 0.9 }, { transform: `translate(${p[0] + dx}px,${p[1] + dy}px)`, opacity: 0.9, offset: 0.7 },
+        { transform: `translate(${p[0] + dx}px,${p[1] + dy}px)`, opacity: 0 }], { duration: 1100, iterations: 2, easing: 'ease-in-out' }).onfinish = () => g.remove();
+    });
+  }
   function hint() {
-    if (busy || st.won) return;
-    const h = E.hint(st);
-    if (!h) return toast(t('noMoves'));
+    if (busy || !st || st.won) return;
+    if (!hintList) { hintList = E.hints(st); hintAt = -1; }
+    const list = hintList;
+    clearHint();
+    if (!list.length) return toast(t('noMoves'), 4500);
+    hintAt = (hintAt + 1) % list.length;
+    const h = list[hintAt];
+    list.forEach((o) => { if (o.from != null) E.moving(st, o.from, o.ci).forEach((c) => els[c.id].classList.add('maybe')); });
     if (h.stock != null) { const s = slots.find((x) => +x.dataset.pile === h.stock); const top = E.top(st.piles[h.stock]); (top ? els[top.id] : s).classList.add('hint'); }
     else if (h.redeal) $('#bRedeal').animate([{ transform: 'scale(1)' }, { transform: 'scale(1.15)' }, { transform: 'scale(1)' }], { duration: 500, iterations: 2 });
     else {
       E.moving(st, h.from, h.ci).forEach((c) => els[c.id].classList.add('hint'));
       const d = st.piles[h.to], dt = E.top(d);
       if (dt) els[dt.id].classList.add('hint'); else { const s = slots.find((x) => +x.dataset.pile === h.to); if (s) s.classList.add('hint'); }
+      ghost(h);
     }
-    setTimeout(() => { board.querySelectorAll('.hint').forEach((e) => e.classList.remove('hint')); }, 1400);
+    toast(`${t('hint')} ${hintAt + 1}/${list.length} · ${hintText(h)}` + (list.length > 1 && hintAt === 0 ? ` · ${t('hintMore')}` : ''), 6000);
+    hintTimer = setTimeout(clearHint, 6000);
   }
 
   /* ── input ── */
@@ -337,18 +397,18 @@
     if (busy || !st || st.won || e.button > 0) return;
     const cel = e.target.closest('.card'), sl = e.target.closest('.slot');
     if (!cel) {
-      if (sl && st.piles[+sl.dataset.pile].kind === 'stock') { if (E.stockClick(st)) { startClock(); settle(); } else if (st.msg) { toast(t(st.msg)); st.msg = null; } }
+      if (sl && st.piles[+sl.dataset.pile].kind === 'stock') { if (E.stockClick(st)) { startClock(); sel = null; settle(); } else if (st.msg) { toast(t(st.msg)); st.msg = null; } }
       return;
     }
     const [pi, ci] = where[cel.dataset.id];
     const p = st.piles[pi];
-    if (p.kind === 'stock') { if (E.stockClick(st)) { startClock(); settle(); } else if (st.msg) { toast(t(st.msg)); st.msg = null; } return; }
+    if (p.kind === 'stock') { if (E.stockClick(st)) { startClock(); sel = null; settle(); } else if (st.msg) { toast(t(st.msg)); st.msg = null; } return; }
     if (!E.canPick(st, pi, ci)) { cel.classList.remove('nope'); void cel.offsetWidth; cel.classList.add('nope'); return; }
     const cards = E.moving(st, pi, ci);
     const [mx, my] = local(e);
     const base = positions(p);
     drag = { from: pi, ci, cards, sx: mx, sy: my, moved: false, start: cards.map((c) => base[p.cards.indexOf(c)]), el: cel };
-    board.setPointerCapture(e.pointerId);
+    try { board.setPointerCapture(e.pointerId); } catch { /* pointer already gone */ }
   });
   board.addEventListener('pointermove', (e) => {
     if (!drag) return;
@@ -392,9 +452,13 @@
   /* ── controls ── */
   $('#bNew').onclick = () => start(st.def.id);
   $('#bRestart').onclick = () => { const s = stats[st.def.id]; if (s) s.p--; start(st.def.id, st.seed); };
-  $('#bUndo').onclick = () => { if (!busy && E.undo(st)) render(); };
+  $('#bUndo').onclick = () => { if (busy || !E.undo(st)) return;
+    sel = null; clearHint(); hintList = null;
+    board.querySelectorAll('.sel').forEach((x) => x.classList.remove('sel'));
+    render();
+  };
   $('#bHint').onclick = hint;
-  $('#bRedeal').onclick = () => { if (!busy && E.redeal(st)) { startClock(); settle(); } };
+  $('#bRedeal').onclick = () => { if (!busy && E.redeal(st)) { startClock(); sel = null; settle(); } };
   $('#gameBtn').onclick = () => { $('#menu').hidden = false; buildMenu(); $('#search').focus(); };
   $('#bRules').onclick = () => {
     $('#rulesH').textContent = st.def.name[lang];

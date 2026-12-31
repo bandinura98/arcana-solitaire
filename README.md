@@ -23,12 +23,13 @@
 - Three themes: **Standard** (green felt), **Esoteric** (gold sacred geometry, parchment cards) and **Dark** (neon).
 - Soft, rounded cards with full pip layouts that switch to big suit marks at small sizes.
 - Drag and drop, or click a card to send it to its best spot.
-- Undo, hints, auto-move to foundations, auto-finish.
+- Undo, auto-move to foundations, auto-finish once the game is won.
+- Hints list every useful move, best first: press again for the next one. You are told when no useful move is left.
 - Every deal has a number: `#klondike/42` always gives the same deal.
 - English and Turkish. Wins and best times stay in your browser.
 - Works on phones.
 
-Keys: `Z` undo · `H` hint · `N` new game · `Esc` close.
+Keys: `Z` undo · `H` hint (again for the next) · `N` new game · `Esc` close.
 
 ## How it is built
 

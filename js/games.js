@@ -63,7 +63,8 @@
   add({ id: 'somerset', cat: 'klondike', name: { en: 'Somerset', tr: 'Somerset' },
     tab: { deal: [1, 2, 3, 4, 5, 6, 7, 8, 8, 8], down: 0, build: ALT, seq: 'none', empty: 'any' }, layout: std({ tab: 10, stock: false }) });
   add({ id: 'agnes', cat: 'klondike', name: { en: 'Agnes Sorel', tr: 'Agnes Sorel' },
-    stock: { to: 'tab' }, tab: Object.assign({ build: { rel: 'color', dir: -1 }, seq: 'suit', empty: 'any' }, KLON), layout: std({ tab: 7, waste: false }) });
+    found: { base: 'deal', wrap: true },
+    stock: { to: 'tab' }, tab: Object.assign({ build: { rel: 'color', dir: -1, wrap: true }, seq: 'suit', empty: 'any' }, KLON), layout: std({ tab: 7, waste: false }) });
 
   /* ── Canfield ── */
   const CANF = (draw) => ({ cat: 'canfield', stock: { to: 'waste', draw, redeals: INF }, reserve: { size: 13 },
@@ -120,7 +121,7 @@
   add(FT({ id: 'napoleonsquare', name: { en: "Napoleon's Square", tr: 'Napolyon Meydanı' }, tab: { deal: 4, down: 0, build: SUIT, empty: 'any' }, layout: std({ tab: 12, found: 8 }) }));
   add(FT({ id: 'busyaces', name: { en: 'Busy Aces', tr: 'Meşgul Aslar' }, tab: { deal: 1, down: 0, build: SUIT, seq: 'none', empty: 'any' }, layout: std({ tab: 12, found: 8 }) }));
   add(FT({ id: 'gypsy', name: { en: 'Gypsy', tr: 'Çingene' }, stock: { to: 'tab' }, tab: { deal: 3, down: 2, build: ALT, empty: 'any' }, layout: std({ tab: 8, found: 8, waste: false }) }));
-  add(FT({ id: 'missmilligan', name: { en: 'Miss Milligan', tr: 'Miss Milligan' }, stock: { to: 'tab' }, tab: { deal: 1, down: 0, build: ALT, empty: 'K' }, layout: std({ tab: 8, found: 8, waste: false }) }));
+  add(FT({ id: 'missmilligan', name: { en: 'Miss Milligan', tr: 'Miss Milligan' }, stock: { to: 'tab' }, pocket: true, tab: { deal: 1, down: 0, build: ALT, empty: 'K' }, layout: std({ tab: 8, found: 8, waste: false, cells: 1 }) }));
 
   /* ── Baker's Dozen / Beleaguered Castle family ── */
   add({ id: 'bakersdozen', cat: 'castle', name: { en: "Baker's Dozen", tr: 'Fırıncı Düzinesi' }, kingsBottom: true,

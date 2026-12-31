@@ -97,6 +97,8 @@ body[data-theme="dark"]{
 .card.flip .face{ animation:flipIn .26s ease; }
 @keyframes flipIn{ from{ transform:scaleX(0); } to{ transform:scaleX(1); } }
 .card.drag{ transition:none; z-index:5000 !important; box-shadow:0 18px 40px rgba(0,0,0,.45); cursor:grabbing; }
+.card.maybe:not(.hint){ outline:2px dashed var(--hint); outline-offset:1px; }
+.card.ghost{ pointer-events:none; transition:none; }
 .card.hint{ box-shadow:0 0 0 3px var(--hint), 0 0 26px var(--hint); }
 .card.sel{ box-shadow:0 0 0 3px var(--accent), 0 0 22px var(--accent); }
 .card.lock .face{ filter:brightness(.72) saturate(.7); }

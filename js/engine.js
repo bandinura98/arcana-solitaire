@@ -88,7 +88,7 @@
     if (L.stock) P('stock', L.stock[0], L.stock[1]);
     if (L.waste) P('waste', L.waste[0], L.waste[1], { fan: def.stock && def.stock.draw > 1 ? 'right3' : 'none' });
     /* cells */
-    (L.cells || []).forEach((pos) => P('cell', pos[0], pos[1]));
+    (L.cells || []).forEach((pos) => P('cell', pos[0], pos[1], { late: !!def.pocket }));
     /* reserve */
     if (L.reserve) P('reserve', L.reserve[0], L.reserve[1], { fan: def.reserve.open ? 'right' : 'none', conf: def.reserve });
     /* tableau */
@@ -155,10 +155,13 @@
   const top = (p) => p.cards[p.cards.length - 1];
   const blocked = (st, p) => p.blockers && p.blockers.some((b) => st.piles[b].cards.length);
 
+  const stockLeft = (st) => st.piles.some((p) => p.kind === 'stock' && p.cards.length);
+
   function maxMovable(st, toEmpty) {
     const free = st.piles.filter((p) => p.kind === 'cell' && !p.cards.length).length;
     let empty = st.piles.filter((p) => p.kind === 'tab' && !p.cards.length).length;
     if (toEmpty) empty--;
+    if (st.def.tab.empty !== 'any') empty = 0;
     return (free + 1) * Math.pow(2, Math.max(0, empty));
   }
 
@@ -226,7 +229,7 @@
         if (T.max && d.cards.length + cards.length > T.max) return false;
         return builds(T.build, t, c);
       }
-      case 'cell': return cards.length === 1 && !d.cards.length;
+      case 'cell': return cards.length === 1 && !d.cards.length && !(d.late && stockLeft(st));
       case 'waste': {
         const W = def.wasteAccept;
         if (!W || cards.length !== 1 || !t) return false;
@@ -247,9 +250,11 @@
       moves: st.moves, redealsLeft: st.redealsLeft, fanRedeals: st.fanRedeals, base: st.base
     };
   }
+  /* one undo takes back the player's move together with the automatic ones after it */
   function undo(st) {
-    const h = st.history.pop();
+    let h = st.history.pop();
     if (!h) return false;
+    while (h.auto && st.history.length) h = st.history.pop();
     h.piles.forEach((arr, i) => {
       st.piles[i].cards = arr.map((v) => { const c = st.cards[v >> 1]; c.up = !!(v & 1); return c; });
     });
@@ -259,10 +264,10 @@
   }
 
   /* ── actions ──────────────────────────────────────────── */
-  function move(st, from, ci, to) {
+  function move(st, from, ci, to, auto) {
     const cards = moving(st, from, ci);
     if (!canPick(st, from, ci) || !accepts(st, cards, from, to)) return false;
-    st.history.push(snap(st));
+    if (!st.sim) { const h = snap(st); h.auto = !!auto; st.history.push(h); }
     const src = st.piles[from], dst = st.piles[to];
     // pair-off (pyramid): both cards leave for the discard pile
     if ((dst.kind === 'slot' || dst.kind === 'waste') && st.def.pairs13) {
@@ -285,7 +290,7 @@
     const waste = st.piles.find((p) => p.kind === 'waste');
     if (!sp.cards.length) {
       if (S.to === 'waste' && waste.cards.length > (def.wasteStart ? 0 : 0) && st.redealsLeft > 0) {
-        st.history.push(snap(st));
+        if (!st.sim) st.history.push(snap(st));
         while (waste.cards.length) { const c = waste.cards.pop(); c.up = false; sp.cards.push(c); }
         st.redealsLeft--; st.moves++;
         after(st);
@@ -294,12 +299,12 @@
       return false;
     }
     if (S.to === 'waste') {
-      st.history.push(snap(st));
+      if (!st.sim) st.history.push(snap(st));
       for (let k = 0; k < (S.draw || 1) && sp.cards.length; k++) { const c = sp.cards.pop(); c.up = true; waste.cards.push(c); }
     } else if (S.to === 'tab') {
       const tabs = st.piles.filter((p) => p.kind === 'tab').slice(0, S.targets || 99);
-      if (S.noEmpty && tabs.some((p) => !p.cards.length)) { st.msg = 'fillEmpty'; return false; }
-      st.history.push(snap(st));
+      if (S.noEmpty && tabs.some((p) => !p.cards.length) && tabs.reduce((n, p) => n + p.cards.length, 0) >= tabs.length) { st.msg = 'fillEmpty'; return false; }
+      if (!st.sim) st.history.push(snap(st));
       for (const p of tabs) { if (!sp.cards.length) break; const c = sp.cards.pop(); c.up = true; p.cards.push(c); }
     }
     st.moves++;
@@ -311,11 +316,11 @@
   function redeal(st) {
     const R = st.def.redeal;
     if (!R || st.fanRedeals <= 0 || st.won) return false;
-    st.history.push(snap(st));
+    if (!st.sim) st.history.push(snap(st));
     const tabs = st.piles.filter((p) => p.kind === 'tab');
     let pool = [];
     tabs.forEach((p) => { pool = pool.concat(p.cards); p.cards = []; });
-    if (R.shuffle) shuffle(pool, st.rand);
+    if (R.shuffle) shuffle(pool, rng(st.seed + 7919 * (st.moves + 1)));   // same redeal again after an undo
     let k = 0;
     for (const p of tabs) {
       for (let n = 0; n < R.per && k < pool.length; n++) { const c = pool[k++]; c.up = true; p.cards.push(c); }
@@ -329,7 +334,7 @@
   function flipTop(st, pi) {
     const p = st.piles[pi], t = top(p);
     if (p.kind !== 'tab' || !t || t.up) return false;
-    st.history.push(snap(st));
+    if (!st.sim) st.history.push(snap(st));
     t.up = true; st.moves++;
     after(st);
     return true;
@@ -391,25 +396,36 @@
   }
   /* the best place for a clicked card */
   function smartTarget(st, pi, ci) {
-    const ts = targets(st, pi, ci);
-    if (!ts.length) return -1;
-    const rank = (i) => {
+    const src = st.piles[pi], c = src.cards[ci];
+    const score = (i) => {
       const d = st.piles[i];
       if (d.kind === 'found') return 0;
       if (d.kind === 'slot' || d.kind === 'waste') return 0.5;
-      if (d.kind === 'tab' && d.cards.length) return 1;
-      if (d.kind === 'tab') return st.piles[pi].kind === 'tab' && ci === 0 ? 9 : 2;
-      return 3; // cell
+      if (d.kind === 'tab' && d.cards.length) return top(d).suit === c.suit ? 1 : 1.5;
+      if (d.kind === 'tab') return src.kind === 'tab' && ci === 0 ? 9 : 2;
+      return src.kind === 'cell' ? 9 : 3;            // cell to cell goes nowhere
     };
-    ts.sort((a, b) => rank(a) - rank(b));
-    return rank(ts[0]) >= 9 ? -1 : ts[0];
+    const ts = targets(st, pi, ci).sort((a, b) => score(a) - score(b));
+    return ts.length && score(ts[0]) < 9 ? ts[0] : -1;
   }
 
   /* a card that can safely go home without hurting the game */
   function autoMove(st) {
     const F = st.def.found || {};
-    if (st.def.noAuto || F.spider || F.discard || (F.dir || 1) !== 1 || st.base !== 1 || F.wrap) return null;
+    if (st.def.noAuto || F.spider || F.discard || (F.dir || 1) !== 1) return null;
     const fs = st.piles.filter((p) => p.kind === 'found');
+    for (const [pi, ci] of loose(st)) {
+      const c = st.piles[pi].cards[ci];
+      if (!safeHome(st, c)) continue;
+      const f = fs.find((d) => accepts(st, [c], pi, d.i));
+      if (f) return { from: pi, ci, to: f.i };
+    }
+    return null;
+  }
+  /* nothing still in play could need this card in the tableau */
+  function safeHome(st, c) {
+    const fs = st.piles.filter((p) => p.kind === 'found');
+    const plain = st.base === 1 && !(st.def.found || {}).wrap;
     const lowest = (red) => {
       const ranks = [0, 1, 2, 3].filter((s) => RED[s] === red).map((s) => {
         const tops = fs.filter((f) => f.cards.length && f.cards[0].suit === s).map((f) => top(f).rank);
@@ -419,68 +435,153 @@
       });
       return Math.min(...ranks);
     };
+    const tabRel = st.def.tab && st.def.tab.build && st.def.tab.build.rel;
+    return plain ? c.rank <= 2 || (tabRel === 'alt' && c.rank <= lowest(!isRed(c)) + 1) : c.rank === st.base;
+  }
+
+  /* single cards that are free to leave their pile */
+  function loose(st) {
+    const out = [];
     for (const p of st.piles) {
-      if (!['tab', 'waste', 'cell', 'reserve'].includes(p.kind) || !p.cards.length) continue;
-      const ci = p.cards.length - 1, c = p.cards[ci];
-      if (!c.up || !canPick(st, p.i, ci)) continue;
-      const tabRel = st.def.tab && st.def.tab.build && st.def.tab.build.rel;
-      const safe = c.rank <= 2 || (tabRel === 'alt' && c.rank <= lowest(!isRed(c)) + 1);
-      if (!safe) continue;
-      const f = fs.find((d) => accepts(st, [c], p.i, d.i));
-      if (f) return { from: p.i, ci, to: f.i };
+      if (p.kind === 'stock' || p.kind === 'found' || !p.cards.length) continue;
+      for (let ci = p.kind === 'reserve' && p.conf.open ? 0 : p.cards.length - 1; ci < p.cards.length; ci++) {
+        if (canPick(st, p.i, ci)) out.push([p.i, ci]);
+      }
+    }
+    return out;
+  }
+
+  /* scratch copy for looking ahead: no undo history */
+  function clone(st) {
+    return Object.assign({}, st, { sim: true, history: [],
+      piles: st.piles.map((p) => Object.assign({}, p, { cards: p.cards.map((c) => ({ id: c.id, rank: c.rank, suit: c.suit, up: c.up })) })) });
+  }
+
+  function finishStep(st) {
+    for (const [pi, ci] of loose(st)) {
+      const f = st.piles.find((d) => d.kind === 'found' && accepts(st, [st.piles[pi].cards[ci]], pi, d.i));
+      if (f) return { from: pi, ci, to: f.i };
     }
     return null;
   }
-
-  /* every card face-up, nothing left to deal: finish for the player */
+  /* true only when sending cards home one after another really wins the game */
   function canFinish(st) {
     const F = st.def.found || {};
-    if (F.spider || F.discard || st.def.win !== undefined && st.def.win !== 'found') return false;
-    const sp = st.piles.find((p) => p.kind === 'stock');
-    const wp = st.piles.find((p) => p.kind === 'waste');
-    if ((sp && sp.cards.length) || (wp && wp.cards.length > 1)) return false;
-    return st.piles.every((p) => p.kind !== 'tab' || p.cards.every((c) => c.up)) &&
-      st.piles.some((p) => p.kind !== 'found' && p.cards.length);
-  }
-  function finishStep(st) {
-    for (const p of st.piles) {
-      if (p.kind === 'found' || !p.cards.length) continue;
-      const ci = p.cards.length - 1;
-      if (!canPick(st, p.i, ci)) continue;
-      const f = st.piles.find((d) => d.kind === 'found' && accepts(st, [p.cards[ci]], p.i, d.i));
-      if (f) return { from: p.i, ci, to: f.i };
-    }
-    return null;
+    if (st.won || F.spider || F.discard || (st.def.win && st.def.win !== 'found') || stockLeft(st)) return false;
+    const s = clone(st);
+    for (let m = finishStep(s); m && !s.won; m = finishStep(s)) move(s, m.from, m.ci, m.to);
+    return s.won;
   }
 
-  function hint(st) {
-    let best = null;
+  /* ── hints ────────────────────────────────────────────── */
+  /* a position, ignoring counters: used to spot moves that only go round in circles.
+     Piles of the same kind are interchangeable, so their order does not matter. */
+  const codes = (st) => st.piles.map((p) => p.cards.map((c) => c.id * 2 + (c.up ? 1 : 0)).join(','));
+  function key(st, list) {
+    const by = {};
+    st.piles.forEach((p, i) => { (by[p.kind] || (by[p.kind] = [])).push(list[i]); });
+    return Object.keys(by).map((k) => (k === 'slot' ? by[k] : by[k].sort()).join('|')).join('#');
+  }
+  function visited(st) {
+    const seen = new Set([key(st, codes(st))]);
+    for (const h of st.history) seen.add(key(st, h.piles.map((a) => a.join(','))));
+    return seen;
+  }
+
+  /* how many cards can be played in a row onto the waste (Golf, TriPeaks) */
+  function chain(st, budget) {
+    let best = 0;
+    for (const [pi, ci] of loose(st)) {
+      if (budget.n-- <= 0) break;
+      const w = st.piles.find((p) => p.kind === 'waste');
+      if (pi === w.i || !accepts(st, [st.piles[pi].cards[ci]], pi, w.i)) continue;
+      const s = clone(st); move(s, pi, ci, w.i);
+      best = Math.max(best, 1 + (s.won ? 50 : chain(s, budget)));
+    }
+    return best;
+  }
+
+  /* every sensible card move, best first. `weak` moves are legal but only shuffle a run about */
+  function cardMoves(st, seen) {
+    const out = [], def = st.def, dup = new Set();
     for (const p of st.piles) {
-      if (!p.cards.length || p.kind === 'stock' || p.kind === 'found') continue;
+      if (p.kind === 'stock' || p.kind === 'found') continue;
       for (let ci = 0; ci < p.cards.length; ci++) {
         if (!canPick(st, p.i, ci)) continue;
+        const cards = moving(st, p.i, ci), c = cards[0], prev = p.kind === 'tab' && ci > 0 ? p.cards[ci - 1] : null;
         for (const to of targets(st, p.i, ci)) {
-          const d = st.piles[to];
-          let s = 1;
-          if (d.kind === 'found') s = 6;
-          else if (d.kind === 'slot' || d.kind === 'waste') s = 5;
-          else if (d.kind === 'tab' && d.cards.length) s = 3;
-          else if (d.kind === 'tab') s = p.kind === 'tab' && ci === 0 ? -1 : 1.5;
-          else if (d.kind === 'cell') s = 0.5;
-          if (p.kind === 'tab' && ci > 0 && !p.cards[ci - 1].up) s += 3;
-          if (p.kind === 'tab' && ci > 0 && p.cards[ci - 1].up && d.kind === 'tab' && d.cards.length &&
-              builds(p.conf.build, p.cards[ci - 1], p.cards[ci])) s = 0.2;   // pointless shuffle between piles
-          if (s > 0 && (!best || s > best.s)) best = { from: p.i, ci, to, s };
+          const d = st.piles[to], dt = top(d);
+          if (d.kind === 'cell' && p.kind === 'cell') continue;
+          if (d.kind === 'tab' && !dt && p.kind === 'tab' && ci === 0) continue;
+          if (def.pairs13 && dt && d.kind !== 'found' && d.i < p.i) { if (canPick(st, d.i, d.cards.length - 1)) continue; }  // same pair from the other side
+          const id = p.i + '.' + ci + '>' + d.kind + (dt && d.kind !== 'found' ? to : '');   // empty piles are alike
+          if (dup.has(id)) continue;
+          dup.add(id);
+          const m = { from: p.i, ci, to, why: 'build', s: 40, weak: false };
+          if (d.kind === 'found') { m.why = 'home'; m.s = def.tab && def.tab.build && def.tab.build.rel === 'suit' || safeHome(st, c) ? 90 : 45; }
+          else if (d.kind === 'slot' || (d.kind === 'waste' && def.pairs13)) { m.why = 'pair'; m.s = 85; }
+          else if (d.kind === 'waste') { m.why = 'play'; m.s = 80; }
+          else if (d.kind === 'cell') { m.why = 'cell'; m.s = 8; }
+          else if (!dt) { m.why = 'space'; m.s = p.kind === 'tab' ? 12 : 16; }
+          else {
+            if (def.tab.build.rel !== 'suit' && dt.suit === c.suit) m.s += 6;
+            if (p.kind !== 'tab') { m.why = 'free'; m.s = 50; }
+            else if (!prev) { m.why = 'clear'; m.s = 60; }
+          }
+          if (prev && !prev.up) { m.why = d.kind === 'found' ? 'home' : 'reveal'; m.s += 30; }
+          const s = clone(st);
+          move(s, p.i, ci, to);
+          if (seen.has(key(s, codes(s)))) continue;
+          if (prev && prev.up && d.kind !== 'found' && d.kind !== 'waste' && builds(def.tab.build, prev, c)) {
+            // splitting a run: worth it when the card underneath can go home, or the suit now matches
+            const under = s.piles.some((f) => f.kind === 'found' && accepts(s, [s.piles[p.i].cards[ci - 1]], p.i, f.i));
+            if (under) { m.why = 'reveal'; m.s = 55; }
+            else if (dt && dt.suit === c.suit && prev.suit !== c.suit) { /* joins its own suit: keep the score */ }
+            else if (canPick(st, p.i, ci - 1)) { m.weak = true; m.s = 1; }   // the run could travel whole
+            else if (d.kind === 'tab') m.s = 14;                             // digs towards the cards below
+          }
+          if (m.why === 'play') m.s += Math.min(50, chain(s, { n: 300 }));
+          out.push(m);
         }
       }
     }
-    if (best) return best;
-    const sp = st.piles.find((p) => p.kind === 'stock');
-    if (sp && (sp.cards.length || (st.def.stock.to === 'waste' && st.redealsLeft > 0))) return { stock: sp.i };
-    if (st.def.redeal && st.fanRedeals > 0) return { redeal: true };
-    return null;
+    return out.sort((a, b) => b.s - a.s);
   }
 
+  /* would turning the stock ever lead to a new move? */
+  function stockHelps(st, seen) {
+    const S = st.def.stock;
+    if (!S) return false;
+    const s = clone(st);
+    if (S.to === 'tab') return stockClick(s);
+    const first = codes(s).join('|');
+    for (let k = 0; k < 250; k++) {
+      if (!stockClick(s) || codes(s).join('|') === first) return false;
+      if (cardMoves(s, seen).some((m) => !m.weak)) return true;
+    }
+    return false;
+  }
+
+  /* the full list of suggestions for this position */
+  function hints(st) {
+    if (st.won) return [];
+    const seen = visited(st), all = cardMoves(st, seen);
+    const out = all.filter((m) => !m.weak);
+    const sp = st.piles.find((p) => p.kind === 'stock');
+    if (sp && stockHelps(st, seen)) {
+      out.push({ stock: sp.i, why: sp.cards.length ? 'stock' : 'recycle', s: 20 });
+      out.sort((a, b) => b.s - a.s);
+    }
+    if (!out.length) out.push(...all);
+    if (st.def.redeal && st.fanRedeals > 0) {
+      const s = clone(st);
+      if (redeal(s) && !seen.has(key(s, codes(s)))) out.push({ redeal: true, why: 'redeal', s: 0 });
+    }
+    return out;
+  }
+  const stuck = (st) => !st.won && !hints(st).length;
+
+
   root.SolEngine = { newGame, canPick, moving, accepts, move, stockClick, redeal, flipTop, undo, targets, smartTarget,
-    autoMove, canFinish, finishStep, hint, isRed, blocked, top };
+    autoMove, canFinish, finishStep, hints, stuck, clone, isRed, blocked, top };
 })(typeof window !== 'undefined' ? window : globalThis);
